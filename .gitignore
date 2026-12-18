@@ -1,0 +1,33 @@
+cat > .gitignore <<'EOF'
+# Nested Git repositories
+/retail-enterprise-devops/
+/retail-store-sample-app/
+
+# Sensitive configurations
+.env
+.env.*
+!.env.example
+/delegates/mission30-aws-delegate.yaml
+
+# Credentials and keys
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+.ssh/
+.kube/
+kubeconfig*
+credentials.json
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# Temporary files
+*.log
+__pycache__/
+.DS_Store
+EOF

@@ -1,0 +1,8 @@
+NAME             REPLICAS
+carts            1
+carts-dynamodb   1
+catalog          1
+checkout         1
+checkout-redis   1
+orders           1
+ui               1
