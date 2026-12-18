@@ -1,55 +1,13 @@
-# Mission 30 — Laptop Recovery Guide
-
+# Mission 30 — Laptop recovery guide
 Checkpoint: 18 December 2026
 
-## 1. Project objective
-Build an enterprise DevSecOps lab around the AWS Retail Store Sample App using AWS EC2, K3s, Harness CI/CD, GitHub and Argo CD. Argo CD is installed as a foundation; do not assume full GitOps automation is completed.
+## Backup status
+Three repositories were pushed to GitHub. The encrypted USB archive was checksum-verified and successfully decrypted for listing. Full restoration on a new laptop has not yet been tested. EC2 was intentionally stopped. Do not assume remote resources still exist without checking.
 
-## 2. Git backup checkpoint
+## 1. Install tools
+Install Git, GnuPG, AWS CLI v2, kubectl, Helm, Terraform, VS Code, Python and Docker as needed. Use native macOS tools or Windows WSL2 depending on the new laptop. Confirm architecture before installing binaries.
 
-| Repository | Verified checkpoint from old laptop |
-|---|---|
-| sai1544/mission30 | f70e9f6 |
-| sai1544/retail-enterprise-devops | 74fb645 |
-| sai1544/retail-store-sample-app | d7a380b |
-
-All three working trees were clean at backup. The parent repository has five unresolved Gitleaks findings. Do not push further changes until reviewed. Rotate any real exposed credentials and remove them from history; coordinate history rewriting before force-pushing.
-
-## 3. Before retiring the old laptop
-
-- Keep access to GitHub, AWS and Harness, including MFA recovery methods.
-- Securely transfer `~/.ssh/mission30-key` and its public key, `~/.kube/config`, and `local-runtime/.env` if needed. Use encrypted storage, not Git or email. Prefer provisioning fresh SSH and AWS credentials where practical.
-- Preserve `~/.aws/config` or recreate it. Do not commit AWS credentials. Reissue or securely transfer credentials only if authorized.
-- The original `delegates/mission30-aws-delegate.yaml` is excluded from Git; retain it securely if necessary or regenerate it through Harness.
-- Verify new laptop access before wiping the old laptop.
-
-Review the five findings locally using:
-
-```bash
-docker run --rm -v "$(pwd):/repo:ro" ghcr.io/gitleaks/gitleaks:latest git /repo --redact=100 --no-banner --verbose
-```
-
-Review rule IDs, paths and line numbers. A scan is not proof that all secrets are absent.
-
-## 4. New laptop tools
-
-Install Git, VS Code, AWS CLI v2, kubectl, Helm, Terraform, Python 3, Docker and OpenSSH. On Windows use WSL2; on macOS use native terminal and architecture-compatible packages. Verify versions:
-
-```bash
-git --version
-aws --version
-kubectl version --client
-helm version --short
-terraform version
-python3 --version
-docker --version
-ssh -V
-```
-
-## 5. Restore workspace
-
-Authenticate to GitHub with a supported credential manager or SSH. Clone into the same nested layout:
-
+## 2. Clone repositories
 ```bash
 mkdir -p ~/projects
 cd ~/projects
@@ -58,85 +16,48 @@ cd mission30
 git clone https://github.com/sai1544/retail-enterprise-devops.git
 git clone https://github.com/sai1544/retail-store-sample-app.git
 ```
+Expected checkpoint commits: parent f70e9f6 (before security remediation), DevOps 74fb645, app d7a380b. Later commits may supersede these. Parent upstream is aws-containers/retail-store-sample-app; push personal changes to origin only.
 
-Verify `git status` and `git log -1 --oneline` in each repository. New commits may supersede the checkpoint hashes.
-
-## 6. Restore AWS access
-
-The previous profile was `mission30-devops`. The working region was `ap-southeast-2`; verify this is the EC2 region. Configure authorized credentials (prefer temporary credentials if available).
-
+## 3. Restore credentials
+USB file: Mission30-Backup/mission30-credentials.tar.gz.gpg
+Expected SHA-256: d8cb4e686852a3850850a790dea91630783c5949b22d05abb3ed7872310c1e86
+Use sha256sum on Linux or shasum -a 256 on macOS. Keep password separately. Never upload archive or password to GitHub or chat.
+From a Bash shell, substitute the actual archive path:
 ```bash
-aws configure --profile mission30-devops
+umask 077
+set -o pipefail
+ARCHIVE='/path/to/mission30-credentials.tar.gz.gpg'
+RESTORE=$(mktemp -d)
+gpg --decrypt "$ARCHIVE" | tar -xz -C "$RESTORE"
+```
+Proceed only if decryption/extraction succeeds. If pinentry fails, use GPG loopback with a securely entered passphrase. Inspect filenames only. Restore .ssh/mission30-key, .ssh/mission30-key.pub, .ssh/known_hosts, .aws/config, .aws/credentials and .kube/config to their respective home directories. Merge existing config/known_hosts files rather than overwriting them. Restore local-runtime/.env to ~/projects/mission30/local-runtime/.env. Set directory permissions to 700 and private files to 600 on a native Linux/macOS filesystem. Remove the temporary staging directory after verifying restoration.
+
+## 4. AWS and remote Kubernetes
+```bash
 aws sts get-caller-identity --profile mission30-devops
-aws ec2 describe-instances --profile mission30-devops --region ap-southeast-2 --query 'Reservations[].Instances[].{Name:Tags[?Key==`Name`]|[0].Value,ID:InstanceId,State:State.Name,PublicIP:PublicIpAddress}' --output table
+aws ec2 describe-instances --profile mission30-devops --region ap-southeast-2 --query 'Reservations[].Instances[].[InstanceId,State.Name,PublicIpAddress,Tags]' --output table
 ```
-
-The EC2 instance was intentionally stopped. Identify the correct instance, start it through the AWS console or use `aws ec2 start-instances --instance-ids INSTANCE_ID --profile mission30-devops --region ap-southeast-2`. Running EC2 incurs charges. Wait for status checks and retrieve its current public IP. A non-elastic public IP may change.
-
-## 7. Restore SSH and Kubernetes
-
-Restore the SSH key and kubeconfig securely to their original paths. Set permissions:
-
+Confirm region and correct EC2 instance before starting it. Starting EC2 can incur charges. Retrieve current public IP after start. Existing k3s context: mission30-aws. Kubeconfig uses localhost:16443, requiring SSH tunnel. Assuming Ubuntu user and remote API port 6443:
 ```bash
-chmod 700 ~/.ssh ~/.kube
-chmod 600 ~/.ssh/mission30-key ~/.kube/config
-kubectl config get-contexts
-kubectl config use-context mission30-aws
+ssh -i ~/.ssh/mission30-key -N -o ExitOnForwardFailure=yes -L 127.0.0.1:16443:127.0.0.1:6443 ubuntu@<EC2-PUBLIC-IP>
 ```
-
-The existing kubeconfig points to `https://127.0.0.1:16443`. AWS authentication alone does not establish Kubernetes connectivity. Confirm SSH username (Ubuntu is assumed below), current IP and security group access. Do not open the Kubernetes API to the internet.
-
+Keep tunnel open. Verify SSH host identity. In a second terminal:
 ```bash
-ssh -i ~/.ssh/mission30-key ubuntu@EC2_PUBLIC_IP
+kubectl --context mission30-aws get nodes
+kubectl --context mission30-aws get pods -A
+kubectl --context mission30-aws -n argocd get pods
+kubectl --context mission30-aws -n harness-delegate-ng get pods
 ```
+Remote stack: EC2/k3s, Argo CD, Harness delegate, retail workloads. Verify actual state before changing anything.
 
-On EC2, verify `sudo systemctl status k3s` and `sudo k3s kubectl get nodes`. From the new laptop, open a separate terminal and keep the tunnel running:
+## 5. Harness
+Sign in to the same account at https://app.harness.io/ and verify organization Mission30 (mission30), project RetailStore (retailstore). GitHub connector Retail_GitHub; Kubernetes connector Mission30_AWS_Kubernetes; CI namespace ci-builds; Linux AMD64. Delegate mission30-delegate in harness-delegate-ng. Verify delegate connectivity, pipeline configuration and permissions. No independent Harness export was made. The excluded delegate manifest can be regenerated if needed; do not commit its token.
 
-```bash
-ssh -i ~/.ssh/mission30-key -N -o ExitOnForwardFailure=yes -L 127.0.0.1:16443:127.0.0.1:6443 ubuntu@EC2_PUBLIC_IP
-```
+## 6. Learning checkpoint
+Local retail app and remote lab established; Argo CD foundation installed; Harness CI catalog Go build work in progress. HTTP preflight positive/negative/recovery tests and least-privilege reader RBAC testing performed. RBAC manifest kubernetes/day2-reader-rbac.yaml includes Role and RoleBinding; ensure day2-reader ServiceAccount exists in harness-delegate-ng. Review docs and pipeline state before resuming.
 
-In another terminal:
-
-```bash
-kubectl get nodes
-kubectl get pods -n harness-delegate-ng
-kubectl get pods -n argocd
-kubectl get pods -n retail
-kubectl get namespace ci-builds
-```
-
-If the kubeconfig is unavailable, regenerate it securely from the existing K3s server and set the server URL to the tunnel endpoint. Treat it as a privileged credential. Do not disable TLS verification. Check SSH host fingerprints against a trusted source if prompted.
-
-## 8. Harness recovery
-
-Log in to https://app.harness.io/ with the same account.
-
-- Organization: Mission30 (`mission30`)
-- Project: RetailStore (`retailstore`)
-- GitHub connector: `Retail_GitHub`
-- Kubernetes connector: `Mission30_AWS_Kubernetes`
-- Delegate: `mission30-delegate`
-- Delegate namespace: `harness-delegate-ng`
-- CI runtime namespace: `ci-builds`
-- CI runtime: Kubernetes, Linux, AMD64
-
-Confirm the delegate is connected after EC2 starts, test connectors and inspect existing pipelines, templates and input sets. SaaS export is optional for this migration; account access and existing resources must be retained. Do not recreate working resources unnecessarily.
-
-## 9. Resume project
-
-Previous work includes local retail application validation, migration to EC2 K3s, Argo CD installation, Harness delegate and connector setup, Catalog CI build/test configuration, HTTP preflight checks and least-privilege reader RBAC. The RBAC Role and RoleBinding are backed up in `retail-enterprise-devops/kubernetes/day2-reader-rbac.yaml`; verify the referenced `day2-reader` ServiceAccount exists before using it.
-
-Review `docs/preparation-day-2.md`, `docs/prep-day-3.md` and the DevOps repository README. Inspect the actual Harness pipeline and latest execution before choosing the next unfinished task. Exact latest pipeline execution status has not been verified.
-
-## 10. Final acceptance checklist
-
-- [ ] Five Gitleaks findings reviewed and real secrets remediated.
-- [ ] GitHub repositories cloned and verified.
-- [ ] AWS identity and EC2 access verified.
-- [ ] SSH tunnel and Kubernetes nodes reachable.
-- [ ] Harness delegate online and connectors tested.
-- [ ] Argo CD and retail workloads healthy.
-- [ ] Local environment restored if needed.
-- [ ] Next unfinished pipeline task identified.
-- [ ] Old laptop retired only after successful validation.
+## 7. Pending before old laptop reset
+- Investigate five Gitleaks findings in manifests/retail-store.yaml (database Secret and catalog/orders passwords, including decoded duplicates). Determine whether public sample defaults or real credentials. Rotate real exposed credentials and remediate Git history as appropriate. Do not share values. Verify repository visibility.
+- Verify other local-only files, Arduino sketches, personal documents, WSL projects and any infrastructure state not covered by the archive. Do not copy plaintext secrets to USB.
+- Confirm account access and MFA recovery; retain a second independent encrypted backup and password separately.
+- Full new-laptop restoration is untested. USB alone is a single point of failure. Do not reset until satisfied that all important files are recoverable.
